@@ -598,6 +598,28 @@ onboard mode. Profiles 1 to 3 on, 4 and 5 off, profile 1 in use with stages 800,
 
 Result: **pass**.
 
+## 2026-11-27: OpenLogi 0.9.0 on the G502 X over USB
+
+Device: Logitech G502 X, USB 046d:c099, firmware U1 60.00.B0009 (active) and BL1
+59.00.B0002. Helper `omalogi` 0.3.9 built from the `deps/openlogi-0.9.0` branch, onboard
+mode. Profiles 1 to 3 on, 4 and 5 off, profile 1 in use at 800 DPI, stage 1.
+
+| Step | Result |
+|---|---|
+| `omalogi info`, `omalogi profiles` | read the same as with the 0.3.8 helper |
+| `omalogi check` | 29 checks passed. Nothing written |
+| `omalogi verify --yes` | profile 4, the first one turned off. **1981 checks passed, 0 failed, 32 s**. The mouse was still at 800 DPI afterwards |
+| Timings | `apply` median 273 ms (88 requests, max 487 ms); `set_enabled` median 585 ms (6 requests, max 1004 ms); `state` median 377 ms (12 requests); `undo` median 415 ms (6 requests) |
+| Notes | slot 11 is past the 11 buttons and was refused; unsorted stages read back as `[1600, 800, null, null, null]` |
+| Restore | every sector was as it was before the test. A fresh `omalogi backup` matched the one taken before the run in all 9 sectors, and `omalogi check` passed all 29 checks again |
+
+Timings match the run on OpenLogi 0.8.17 above to within a few milliseconds. A first run
+on this branch, before the DPI stage fix, passed 1980 checks the same way.
+
+Result: **pass** over USB. Not run through a receiver: none was at hand, and OpenLogi
+0.9.0 changed the Unifying receiver and inventory probe code, so that path is still to be
+tested on this build.
+
 ## Observations
 
 - 2026-09-16: during the in-use phase of the self-test, one `omalogi dpi` read right after
