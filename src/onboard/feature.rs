@@ -1,4 +1,4 @@
-//! The HID++ 2.0 `OnboardProfiles` feature (0x8100): read functions only.
+//! The HID++ 2.0 `OnboardProfiles` feature (0x8100).
 //!
 //! Function numbers follow libratbag `src/hidpp20.c` (`CMD_ONBOARD_PROFILES_*`).
 //! Built on `openlogi-hidpp`'s public traits so it can move upstream unchanged.
@@ -24,6 +24,8 @@ const MEMORY_READ: u8 = 5;
 const MEMORY_WRITE_START: u8 = 6;
 const MEMORY_WRITE: u8 = 7;
 const MEMORY_WRITE_END: u8 = 8;
+const GET_CURRENT_DPI_INDEX: u8 = 0x0B;
+const SET_CURRENT_DPI_INDEX: u8 = 0x0C;
 
 const SHORT_PARAMS: usize = 3;
 const LONG_PARAMS: usize = 16;
@@ -94,6 +96,18 @@ impl OnboardProfilesFeature {
     /// Nothing is written to profile memory.
     pub async fn set_current_profile(&self, index: u8) -> Result<(), Hidpp20Error> {
         self.call(SET_CURRENT_PROFILE, &[0x00, index]).await?;
+        Ok(())
+    }
+
+    /// The DPI stage in use, 0-based within the active profile's stages. It is live state:
+    /// the DPI buttons move it, and loading a profile sets it to that profile's default.
+    pub async fn current_dpi_index(&self) -> Result<u8, Hidpp20Error> {
+        Ok(self.call(GET_CURRENT_DPI_INDEX, &[]).await?[0])
+    }
+
+    /// Selects the DPI stage in use. Nothing is written to profile memory.
+    pub async fn set_current_dpi_index(&self, index: u8) -> Result<(), Hidpp20Error> {
+        self.call(SET_CURRENT_DPI_INDEX, &[index]).await?;
         Ok(())
     }
 

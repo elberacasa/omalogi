@@ -47,6 +47,9 @@ pub struct State {
     pub mode: u8,
     /// 1-based active profile index.
     pub current_profile: u8,
+    /// The DPI stage in use, 0-based. Loading a profile sets it to that profile's default.
+    /// `None` is a firmware without `getCurrentDpiIndex` and `setCurrentDpiIndex`.
+    pub dpi_stage: Option<u8>,
     /// When set, `setCurrentProfile` succeeds without changing anything.
     pub ignore_profile_switch: bool,
     /// Profiles the firmware loaded, in order. Like the real mouse, it loads a profile's
@@ -155,6 +158,9 @@ impl FakeG502x {
         let state = State {
             mode: hex_at("/onboard/mode")[0],
             current_profile,
+            dpi_stage: sectors
+                .get(&u16::from(current_profile))
+                .map(|sector| sector[1]),
             ignore_profile_switch: false,
             loads: Vec::new(),
             loaded_sector: sectors.get(&u16::from(current_profile)).cloned(),
@@ -431,12 +437,29 @@ impl FakeG502x {
                     if index != state.current_profile {
                         state.loads.push(index);
                         state.loaded_sector = state.sectors.get(&u16::from(index)).cloned();
+                        if state.dpi_stage.is_some() {
+                            state.dpi_stage = state.loaded_sector.as_ref().map(|sector| sector[1]);
+                        }
                     }
                     state.current_profile = index;
                 }
                 Ok(Vec::new())
             }
             (0x8100, 4) => Ok(vec![0, state.current_profile]),
+            (0x8100, 0x0B) => state
+                .dpi_stage
+                .map(|stage| vec![stage])
+                .ok_or(ERR_INVALID_FUNCTION_ID),
+            (0x8100, 0x0C) => {
+                if state.dpi_stage.is_none() {
+                    return Err(ERR_INVALID_FUNCTION_ID);
+                }
+                if params[0] >= 5 {
+                    return Err(ERR_INVALID_ARGUMENT);
+                }
+                state.dpi_stage = Some(params[0]);
+                Ok(Vec::new())
+            }
             (0x8100, 5) => {
                 let sector = u16::from_be_bytes([params[0], params[1]]);
                 let offset = usize::from(u16::from_be_bytes([params[2], params[3]]));

@@ -580,6 +580,24 @@ running 2600 DPI at 1000 Hz.
 
 Result: **pass**.
 
+## 2026-11-27: the self-test puts the DPI stage in use back, G502 X over USB
+
+Device: Logitech G502 X, USB 046d:c099, firmware U1 60.00.B0009 (active) and BL1
+59.00.B0002. Helper `omalogi` 0.3.9 built from the `fix/verify-keeps-dpi-stage` branch,
+onboard mode. Profiles 1 to 3 on, 4 and 5 off, profile 1 in use with stages 800, 1200,
+2100 and 2400 DPI, default 2100.
+
+| Step | Result |
+|---|---|
+| Before the fix | the mouse ran at 800 DPI, stage 1, before `omalogi verify` and at 2100 DPI, the default stage, after it, with profile memory identical |
+| `getCurrentDpiIndex` (0x0B) | read 2 at 2100 DPI and 0 at 800 DPI: the stage in use, 0-based |
+| `setCurrentDpiIndex` (0x0C) to 0 | accepted; the mouse then reported stage 0 and 800 DPI. Profile memory unchanged |
+| `setCurrentDpiIndex` to 4, past the profile's 4 stages | refused by the mouse with `InvalidArgument`; stage and DPI unchanged |
+| `omalogi verify --yes` at 800 DPI | profile 4. **1981 checks passed, 0 failed, 32 s**, one more than before: the stage check. The mouse was at 800 DPI afterwards |
+| Restore | a fresh `omalogi backup` matched the one taken before the run in all 9 sectors, `omalogi check` passed all 29 checks, and profile 1 was still in use |
+
+Result: **pass**.
+
 ## Observations
 
 - 2026-09-16: during the in-use phase of the self-test, one `omalogi dpi` read right after

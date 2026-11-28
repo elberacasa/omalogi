@@ -230,6 +230,9 @@ pub async fn verify(
     let onboard = session.onboard().await?;
     let number = pick_profile(&onboard, options.profile)?;
     let model = session.model();
+    // Live state, not profile memory: the test loads profiles, which puts the mouse on a
+    // profile's default stage, so the stage picked with the DPI buttons is put back last.
+    let stage = session.dpi_stage().await.ok();
 
     let start = session.backup().await?;
     let backup = backup_path(model.name)?;
@@ -299,6 +302,27 @@ pub async fn verify(
         restored.sectors == start.sectors,
         "a fresh backup differs from the one made first",
     );
+    match stage {
+        Some(stage) => match session.set_dpi_stage(stage).await {
+            Ok(now) => tally.check(
+                "the DPI stage in use is the one it was",
+                now == stage,
+                format!(
+                    "stage {}, and it was stage {}",
+                    u16::from(now) + 1,
+                    u16::from(stage) + 1
+                ),
+            ),
+            Err(error) => tally.note(format!(
+                "the DPI stage in use (stage {}) could not be put back: {error}",
+                u16::from(stage) + 1
+            )),
+        },
+        None => tally.note(
+            "this mouse does not say which DPI stage is in use, so it is left on the \
+             profile's default stage",
+        ),
+    }
 
     Ok(VerifyReport {
         device: model.name,
