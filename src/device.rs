@@ -595,6 +595,19 @@ impl Session {
         Ok(())
     }
 
+    /// The DPI stage in use, 0-based within the active profile's stages.
+    pub async fn dpi_stage(&mut self) -> Result<u8, SessionError> {
+        Ok(self.onboard_feature().await?.current_dpi_index().await?)
+    }
+
+    /// Selects the DPI stage in use and returns the one the mouse then reports. Live
+    /// state only: profile memory is not written.
+    pub async fn set_dpi_stage(&mut self, stage: u8) -> Result<u8, SessionError> {
+        let feature = self.onboard_feature().await?;
+        feature.set_current_dpi_index(stage).await?;
+        Ok(feature.current_dpi_index().await?)
+    }
+
     /// The active profile number (1-based), with a single request.
     pub async fn active_profile(&mut self) -> Result<Option<usize>, SessionError> {
         let index = self

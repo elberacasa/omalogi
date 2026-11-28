@@ -46,6 +46,14 @@ async fn the_self_test_passes_on_a_g502x_and_puts_everything_back() {
     let device = FakeG502x::new();
     let state = device.state();
     let in_use = state.lock().expect("state").current_profile;
+    // The owner is on another DPI stage than the profile's default.
+    let stage = {
+        let mut state = state.lock().expect("state");
+        let default = state.dpi_stage.expect("the G502 X reports its DPI stage");
+        let stage = if default == 0 { 1 } else { 0 };
+        state.dpi_stage = Some(stage);
+        stage
+    };
     let mut phases = Vec::new();
     let report = verify(
         session(device, "pass").await,
@@ -81,7 +89,40 @@ async fn the_self_test_passes_on_a_g502x_and_puts_everything_back() {
         state.current_profile, in_use,
         "the profile in use is in use again"
     );
+    assert_eq!(
+        state.dpi_stage,
+        Some(stage),
+        "the DPI stage in use is the one the owner picked"
+    );
     let _ = std::fs::remove_dir_all(test_dir("pass"));
+}
+
+#[tokio::test]
+async fn the_self_test_passes_on_a_mouse_that_does_not_report_its_dpi_stage() {
+    let _ = std::fs::remove_dir_all(test_dir("no-stage"));
+    let device = FakeG502x::new();
+    let state = device.state();
+    state.lock().expect("state").dpi_stage = None;
+    let report = verify(
+        session(device, "no-stage").await,
+        &VerifyOptions::default(),
+        |_| backup_in("no-stage"),
+        &mut |_: &str| {},
+    )
+    .await
+    .expect("the self-test runs");
+
+    assert_eq!(report.failures, Vec::<String>::new());
+    assert_eq!(report.outcome, Outcome::Pass);
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|note| note.contains("does not say which DPI stage is in use")),
+        "{:?}",
+        report.notes
+    );
+    let _ = std::fs::remove_dir_all(test_dir("no-stage"));
 }
 
 #[tokio::test]

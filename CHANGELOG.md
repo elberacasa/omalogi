@@ -5,6 +5,16 @@ All notable changes are listed here. The project follows
 
 ## Unreleased
 
+### Fixed
+
+- `omalogi verify` left the mouse on the default DPI stage of the profile in use, not on
+  the stage picked with the DPI buttons. The test loads profiles, and a mouse loading a
+  profile goes to that profile's default stage. Profile memory was always put back byte
+  for byte; the stage in use is live state next to it. The self-test now reads it first
+  (`getCurrentDpiIndex`, function 0x0B of onboard profiles) and puts it back last
+  (`setCurrentDpiIndex`, 0x0C), checking what the mouse then reports. A mouse without
+  those two functions is left on the default stage, with a note in the report.
+
 ## [0.3.9] - 2026-11-27
 
 ### Security
