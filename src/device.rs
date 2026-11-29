@@ -15,6 +15,7 @@ use hidpp::{
         device_information::DeviceInformationFeature,
         device_type_and_name::{DeviceType, DeviceTypeAndNameFeature},
         report_rate::ReportRateFeature,
+        unified_battery::{BatteryStatus, UnifiedBatteryFeature},
     },
     nibble::U4,
     protocol::v20::{ErrorType, Hidpp20Error},
@@ -104,6 +105,11 @@ pub enum SessionError {
         product_id: u16,
         path: String,
     },
+    #[error(
+        "the {0} keeps its settings on the computer and has no onboard profiles, so there \
+         is nothing for this command to work on; `omalogi info` and `omalogi dpi` work with it"
+    )]
+    NoOnboardProfiles(&'static str),
     #[error("the device did not switch to profile {requested}; it reports profile {reported:?}")]
     SwitchNotApplied {
         requested: usize,
@@ -132,6 +138,30 @@ pub struct Info {
     pub report_rate_hz: Option<u16>,
     pub report_rates_hz: Vec<u16>,
     pub onboard_mode: Mode,
+}
+
+/// A mouse that keeps its settings on the computer, such as the MX Master line: it has no
+/// onboard profiles, so there is nothing of Omalogi's profile editing to show.
+#[derive(Debug, Clone, Serialize)]
+pub struct HostInfo {
+    pub name: &'static str,
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub path: String,
+    pub firmware: Vec<Firmware>,
+    pub dpi: u16,
+    /// Every DPI value the sensor accepts.
+    pub dpi_values: Vec<u16>,
+    /// `None` when the mouse does not report a battery (0x1004).
+    pub battery: Option<Battery>,
+    /// Always false. It tells a consumer of `--json info` which shape this is.
+    pub onboard_profiles: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Battery {
+    pub percent: u8,
+    pub charging: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -196,6 +226,8 @@ pub struct Session {
     path: String,
     /// Where acceptances to edit untested mice are kept (see [`crate::consent`]).
     consent: Option<std::path::PathBuf>,
+    /// Opened by [`Session::open_host`]: a mouse without onboard profiles.
+    host: bool,
 }
 
 impl Session {
@@ -266,6 +298,123 @@ impl Session {
             }
         }
         Err(blocked.unwrap_or_else(|| HidrawError::NotFound.into()))
+    }
+
+    /// The first Logitech mouse that keeps its settings on the computer: it says it is a
+    /// mouse (0x0005) with an adjustable DPI (0x2201) and no onboard profiles (0x8100).
+    /// Wired or over Bluetooth first, then behind a receiver. Every request is a read.
+    ///
+    /// Only `omalogi info` and `omalogi dpi` open one. The overlay and the daemon work on
+    /// onboard profiles and keep using [`Session::open`].
+    pub async fn open_host(software_id: u8) -> Result<Self, SessionError> {
+        let mut blocked = None;
+        for node in hidraw::find_unlisted() {
+            let path = node.path.display().to_string();
+            let model = node.device;
+            match HidrawChannel::open(node) {
+                Ok(raw) => {
+                    if let Ok(mut session) = Self::connect(raw, model, path, software_id).await
+                        && session.is_host_mouse().await
+                    {
+                        return Ok(session);
+                    }
+                }
+                Err(HidrawError::PermissionDenied { path }) => {
+                    blocked.get_or_insert(SessionError::UnlistedNoAccess {
+                        name: model.name,
+                        product_id: model.product_id,
+                        path,
+                    });
+                }
+                Err(_) => {}
+            }
+        }
+        let wireless = crate::wireless::find_unlisted().await.unwrap_or_default();
+        for mouse in wireless {
+            let Ok(channel) = crate::wireless::channel(&mouse).await else {
+                continue;
+            };
+            let index = mouse.route.device_index();
+            if let Ok(mut session) = Self::on_channel(channel, index, mouse.model, mouse.path).await
+                && session.is_host_mouse().await
+            {
+                return Ok(session);
+            }
+        }
+        Err(blocked.unwrap_or_else(|| HidrawError::NotFound.into()))
+    }
+
+    /// Whether this session is with a mouse that has no onboard profiles.
+    #[must_use]
+    pub fn is_host(&self) -> bool {
+        self.host
+    }
+
+    /// Whether this device says it is a mouse with an adjustable DPI and no onboard
+    /// profiles. Every request is a read. The model then takes the name the mouse reports.
+    pub async fn is_host_mouse(&mut self) -> bool {
+        let Ok(names) = self
+            .feature::<DeviceTypeAndNameFeature>("device type and name (0x0005)")
+            .await
+        else {
+            return false;
+        };
+        if !matches!(names.get_device_type().await, Ok(DeviceType::Mouse)) {
+            return false;
+        }
+        if self.onboard_feature().await.is_ok()
+            || self
+                .feature::<AdjustableDpiFeature>("adjustable DPI (0x2201)")
+                .await
+                .is_err()
+        {
+            return false;
+        }
+        if let Ok(name) = names.get_whole_device_name().await {
+            let name = name.trim();
+            if !name.is_empty() {
+                self.model.name = hidraw::intern(name);
+            }
+        }
+        self.host = true;
+        true
+    }
+
+    /// What `omalogi info` shows for a mouse without onboard profiles.
+    pub async fn host_info(&mut self) -> Result<HostInfo, SessionError> {
+        let firmware = self.firmware().await?;
+        let dpi = self
+            .feature::<AdjustableDpiFeature>("adjustable DPI (0x2201)")
+            .await?;
+        let current_dpi = dpi.get_sensor_dpi(0).await?;
+        let dpi_values = expand_dpi_list(&dpi.get_sensor_dpi_list(0).await?);
+        let battery = match self
+            .feature::<UnifiedBatteryFeature>("unified battery (0x1004)")
+            .await
+        {
+            Ok(feature) => feature.get_battery_info().await.ok().map(|info| Battery {
+                percent: info.charging_percentage,
+                charging: matches!(
+                    info.status,
+                    BatteryStatus::Charging
+                        | BatteryStatus::ChargingNearlyFull
+                        | BatteryStatus::ChargingSlow
+                        | BatteryStatus::Full
+                ),
+            }),
+            Err(_) => None,
+        };
+        Ok(HostInfo {
+            name: self.model.name,
+            vendor_id: self.model.vendor_id,
+            product_id: self.model.product_id,
+            path: self.path.clone(),
+            firmware,
+            dpi: current_dpi,
+            dpi_values,
+            battery,
+            onboard_profiles: false,
+        })
     }
 
     /// Whether this device says it is a mouse (0x0005) with onboard profiles (0x8100) in a
@@ -355,6 +504,7 @@ impl Session {
             model,
             path,
             consent: None,
+            host: false,
         })
     }
 
@@ -450,6 +600,14 @@ impl Session {
         })
     }
 
+    /// Every DPI value the sensor accepts.
+    pub async fn sensor_dpi_values(&mut self) -> Result<Vec<u16>, SessionError> {
+        let dpi = self
+            .feature::<AdjustableDpiFeature>("adjustable DPI (0x2201)")
+            .await?;
+        Ok(expand_dpi_list(&dpi.get_sensor_dpi_list(0).await?))
+    }
+
     /// The sensor's DPI right now, which may differ from the profile's stages.
     pub async fn live_dpi(&mut self) -> Result<u16, SessionError> {
         let dpi = self
@@ -468,7 +626,8 @@ impl Session {
             // A G502 X in onboard mode answers InvalidArgument, for a DPI it lists too
             // (docs/hardware-tests.md, 2026-09-13).
             if matches!(error, Hidpp20Error::Feature(ErrorType::InvalidArgument))
-                && self.onboard_feature().await?.mode().await? == Mode::Onboard
+                && let Ok(onboard) = self.onboard_feature().await
+                && onboard.mode().await? == Mode::Onboard
             {
                 return Err(SessionError::LiveDpiInOnboardMode);
             }

@@ -19,6 +19,8 @@ use tokio::io::unix::AsyncFd;
 const SYSFS_HIDRAW: &str = "/sys/class/hidraw";
 const LOGITECH_VENDOR_ID: u16 = 0x046D;
 const HIDPP_USAGE_PAGE: u32 = 0xFF00;
+/// The page a Logitech device declares its HID++ report on over Bluetooth.
+const HIDPP_BLUETOOTH_USAGE_PAGE: u32 = 0xFF43;
 const SHORT_REPORT_ID: u32 = 0x10;
 const LONG_REPORT_ID: u32 = 0x11;
 
@@ -167,6 +169,9 @@ pub struct DeviceNode {
     pub path: PathBuf,
     /// `/sys/class/hidraw/hidrawN`.
     pub sysfs: PathBuf,
+    /// Whether the node declares the 7-byte short HID++ report next to the long one. Over
+    /// Bluetooth a device declares the long report only, and short requests go out long.
+    pub short_reports: bool,
 }
 
 /// Finds the HID++ interface of the first connected supported device.
@@ -199,6 +204,7 @@ fn find_supported_in(class_dir: &Path) -> Result<DeviceNode, HidrawError> {
                 device,
                 path,
                 sysfs,
+                short_reports: true,
             })
         })
         .ok_or(HidrawError::NotFound)
@@ -233,14 +239,15 @@ fn find_unlisted_in(class_dir: &Path) -> Vec<DeviceNode> {
                 return None;
             }
             let descriptor = fs::read(sysfs.join("device/report_descriptor")).ok()?;
-            if hidpp_reports(&descriptor) != (true, true) {
+            let (short_reports, true) = hidpp_reports(&descriptor) else {
                 return None;
-            }
+            };
             let name = parse_hid_name(&uevent).unwrap_or_else(|| format!("mouse {product_id:04x}"));
             Some(DeviceNode {
                 device: unlisted(product_id, intern(&name)),
                 path: Path::new("/dev").join(sysfs.file_name()?),
                 sysfs,
+                short_reports,
             })
         })
         .collect()
@@ -302,11 +309,15 @@ fn hidpp_reports(descriptor: &[u8]) -> (bool, bool) {
             .fold(0u32, |acc, &byte| (acc << 8) | u32::from(byte));
         match prefix & 0xFC {
             USAGE_PAGE => usage_page = value,
-            REPORT_ID if usage_page == HIDPP_USAGE_PAGE => match value {
-                SHORT_REPORT_ID => short = true,
-                LONG_REPORT_ID => long = true,
-                _ => {}
-            },
+            REPORT_ID
+                if usage_page == HIDPP_USAGE_PAGE || usage_page == HIDPP_BLUETOOTH_USAGE_PAGE =>
+            {
+                match value {
+                    SHORT_REPORT_ID => short = true,
+                    LONG_REPORT_ID => long = true,
+                    _ => {}
+                }
+            }
             _ => {}
         }
         i += 1 + size;
@@ -412,8 +423,8 @@ impl RawHidChannel for HidrawChannel {
     }
 
     fn supports_short_long_hidpp(&self) -> Option<(bool, bool)> {
-        // Discovery only returns nodes that declare both report kinds.
-        Some((true, true))
+        // Discovery only returns nodes that declare the long report.
+        Some((self.node.short_reports, true))
     }
 
     async fn get_report_descriptor(
@@ -558,6 +569,37 @@ mod tests {
         assert_eq!(found[0].device.product_id, 0xC09B);
         assert_eq!(found[0].device.name, "PRO X SUPERLIGHT 2");
         assert!(!found[0].device.listed && !found[0].device.verified);
+        assert!(found[0].short_reports);
+    }
+
+    /// The one HID node of an MX Master 4 over Bluetooth: pointer, then the long HID++
+    /// report alone, on usage page 0xFF43.
+    const MX_MASTER_4_BLUETOOTH: &str = "05010902a10185020901a10095077501150025010509190129078102950981030501a49502750c1600f826ff073600f846ff07550d6513093009318106b4950175081580257f09388106050c0a38028106c0c00643ff0a0202a101851195137508150026ff000902810009029100c0050e0901a101853c0910a102050a1903290b16031026ff2f95097510b102c0050e0911a102050a1903290b469001660110550d15002690017510b102c0853d050e09214500650055001501250b95017504910209231500250475039102092425059102092546e803660110550d26e803750a91020928366009461815166009261815750d910275079103c0";
+
+    #[test]
+    fn a_bluetooth_mouse_is_a_candidate_with_the_long_report_alone() {
+        assert_eq!(hidpp_reports(&bytes(MX_MASTER_4_BLUETOOTH)), (false, true));
+        assert_eq!(hidpp_reports(&bytes(G502X_IFACE1)), (true, true));
+
+        let root =
+            std::env::temp_dir().join(format!("omalogi-sysfs-bluetooth-{}", std::process::id()));
+        let dir = root.join("hidraw2").join("device");
+        fs::create_dir_all(&dir).expect("create fake sysfs");
+        fs::write(
+            dir.join("uevent"),
+            "HID_ID=0005:0000046D:0000B042\nHID_NAME=Logitech MX Master 4\n",
+        )
+        .expect("write uevent");
+        fs::write(dir.join("report_descriptor"), bytes(MX_MASTER_4_BLUETOOTH))
+            .expect("write descriptor");
+
+        let found = find_unlisted_in(&root);
+        fs::remove_dir_all(&root).expect("clean up fake sysfs");
+
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].device.name, "MX Master 4");
+        assert_eq!(found[0].device.product_id, 0xB042);
+        assert!(!found[0].short_reports);
     }
 
     #[test]

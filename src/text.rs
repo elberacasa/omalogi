@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use omalogi::{
     check::{CheckReport, Outcome},
-    device::{Info, OnboardState, ProfileSlot},
+    device::{Firmware, HostInfo, Info, OnboardState, ProfileSlot},
     editing::{DirectoryRepair, EditPlan, RestorePlan, RestoreReport, TakesEffect, WriteReport},
     onboard::{
         Mode,
@@ -16,15 +16,35 @@ use omalogi::{
 
 // Writing to a String cannot fail, so `writeln!` results are ignored below.
 
-pub fn info(info: &Info) -> String {
+pub fn host_info(info: &HostInfo) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
         "{}  {:04x}:{:04x}  {}",
         info.name, info.vendor_id, info.product_id, info.path
     );
-    let firmware: Vec<String> = info
-        .firmware
+    let _ = writeln!(out, "Firmware     {}", firmware(&info.firmware));
+    match (info.dpi_values.first(), info.dpi_values.last()) {
+        (Some(min), Some(max)) => {
+            let _ = writeln!(out, "DPI          {} (sensor range {min}–{max})", info.dpi);
+        }
+        _ => {
+            let _ = writeln!(out, "DPI          {}", info.dpi);
+        }
+    }
+    if let Some(battery) = info.battery {
+        let charging = if battery.charging { ", charging" } else { "" };
+        let _ = writeln!(out, "Battery      {}%{charging}", battery.percent);
+    }
+    let _ = writeln!(
+        out,
+        "Mode         settings kept on the computer (no onboard profiles)"
+    );
+    out
+}
+
+fn firmware(firmware: &[Firmware]) -> String {
+    let versions: Vec<String> = firmware
         .iter()
         .map(|fw| {
             if fw.active {
@@ -34,7 +54,17 @@ pub fn info(info: &Info) -> String {
             }
         })
         .collect();
-    let _ = writeln!(out, "Firmware     {}", firmware.join(", "));
+    versions.join(", ")
+}
+
+pub fn info(info: &Info) -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "{}  {:04x}:{:04x}  {}",
+        info.name, info.vendor_id, info.product_id, info.path
+    );
+    let _ = writeln!(out, "Firmware     {}", firmware(&info.firmware));
     match (info.dpi_values.first(), info.dpi_values.last()) {
         (Some(min), Some(max)) => {
             let _ = writeln!(out, "DPI          {} (sensor range {min}–{max})", info.dpi);

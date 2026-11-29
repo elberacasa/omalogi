@@ -22,3 +22,8 @@ SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c52b|c532|c537|
 # HID++ interface number is not verified, so every hidraw node of these mice is matched,
 # as Solaar's and libratbag's rules do; Omalogi itself only opens the HID++ interface.
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c07d|c07e|c07f|c080|c081|c082|c083|c084|c085|c086|c087|c088|c08b|c08c|c08d|c08e|c08f|c090|c091|c092|c094|c095|c096|c097|c098|c09d|c332", TAG+="uaccess"
+
+# Logitech MX Master 4 over Bluetooth (046d:b042). It keeps its settings on the computer
+# and has no onboard profiles: `omalogi info` and `omalogi dpi` are what work with it. A
+# Bluetooth mouse has one hidraw node, matched by the HID device it belongs to.
+SUBSYSTEM=="hidraw", KERNELS=="0005:046D:B042.*", TAG+="uaccess"

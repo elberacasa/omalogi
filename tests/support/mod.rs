@@ -50,6 +50,8 @@ pub struct State {
     /// The DPI stage in use, 0-based. Loading a profile sets it to that profile's default.
     /// `None` is a firmware without `getCurrentDpiIndex` and `setCurrentDpiIndex`.
     pub dpi_stage: Option<u8>,
+    /// A DPI set with `setSensorDpi`, which a mouse takes when no onboard profile runs.
+    pub live_dpi: Option<u16>,
     /// When set, `setCurrentProfile` succeeds without changing anything.
     pub ignore_profile_switch: bool,
     /// Profiles the firmware loaded, in order. Like the real mouse, it loads a profile's
@@ -161,6 +163,7 @@ impl FakeG502x {
             dpi_stage: sectors
                 .get(&u16::from(current_profile))
                 .map(|sector| sector[1]),
+            live_dpi: None,
             ignore_profile_switch: false,
             loads: Vec::new(),
             loaded_sector: sectors.get(&u16::from(current_profile)).cloned(),
@@ -220,6 +223,17 @@ impl FakeG502x {
     #[allow(dead_code)]
     pub fn with_device_type(mut self, device_type: u8) -> Self {
         self.device_type = device_type;
+        self
+    }
+
+    /// The same device without onboard profiles and a report rate to set, like a mouse
+    /// that keeps its settings on the computer.
+    #[allow(dead_code)]
+    pub fn without_onboard_profiles(mut self) -> Self {
+        self.fixture
+            .features
+            .retain(|feature| feature.id != 0x8100 && feature.id != 0x8060);
+        self.state.lock().expect("fake device state").mode = 2;
         self
     }
 
@@ -405,6 +419,11 @@ impl FakeG502x {
             (0x2201, 1) => Ok(fx.dpi_list.clone()),
             // getSensorDpi and getReportRate: what the loaded profile sets, as the mouse
             // runs it, or the dump's own values before any profile was loaded.
+            (0x2201, 2) if state.live_dpi.is_some() => {
+                let mut reply = fx.dpi_current.clone();
+                reply[1..3].copy_from_slice(&state.live_dpi.unwrap_or_default().to_be_bytes());
+                Ok(reply)
+            }
             (0x2201, 2) => Ok(match &state.loaded_sector {
                 Some(sector) => {
                     let index = usize::from(sector[1]).min(4);
@@ -417,6 +436,10 @@ impl FakeG502x {
             }),
             // setSensorDpi: a G502 X running its onboard profiles refuses it.
             (0x2201, 3) if state.mode == 1 => Err(ERR_INVALID_ARGUMENT),
+            (0x2201, 3) => {
+                state.live_dpi = Some(u16::from_be_bytes([params[1], params[2]]));
+                Ok(params[..3].to_vec())
+            }
             (0x8060, 0) => Ok(fx.rate_list.clone()),
             (0x8060, 1) => Ok(match &state.loaded_sector {
                 Some(sector) => {

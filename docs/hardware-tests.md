@@ -598,6 +598,28 @@ onboard mode. Profiles 1 to 3 on, 4 and 5 off, profile 1 in use with stages 800,
 
 Result: **pass**.
 
+## 2026-11-29: MX Master 4 over Bluetooth, a mouse without onboard profiles
+
+Device: Logitech MX Master 4, Bluetooth 046d:b042, firmware RBM 27.03.B0019 (active) and
+LD 04.00.B0000. Helper `omalogi` 0.3.9 built from the `feat/host-configured-mice` branch.
+No other Logitech mouse connected. Access to the hidraw node was granted for the session
+with `setfacl`, since the installed udev rule did not cover it yet.
+
+| Step | Result |
+|---|---|
+| Feature table, read directly | 45 features. `DeviceTypeAndName` (0x0005) says mouse; `AdjustableDPI` (0x2201) and `UnifiedBattery` (0x1004) are present; `OnboardProfiles` (0x8100) and `ReportRate` (0x8060) are absent |
+| Report descriptor | one hidraw node with the long HID++ report (0x11) alone, on usage page 0xFF43 |
+| `omalogi info` before this branch | `no supported Logitech mouse found` |
+| `omalogi info` | model, firmware, 1000 DPI, sensor range 200 to 8000, battery 55 %, and that settings are kept on the computer |
+| `omalogi dpi 1600`, then `omalogi dpi` | the mouse reported 1600 DPI both times, and the pointer moved faster |
+| `omalogi dpi 1025`, `omalogi dpi 9000` | refused before anything is sent: not values the sensor lists |
+| `omalogi dpi 1000` | back to 1000 DPI |
+| `omalogi profiles`, `omalogi check` | refused: the mouse has no onboard profiles |
+
+Result: **pass**. Not tested: the same mouse through a Bolt receiver, whether the DPI
+survives turning the mouse off and on, and the udev rule's Bluetooth match after a
+reconnect.
+
 ## Observations
 
 - 2026-09-16: during the in-use phase of the self-test, one `omalogi dpi` read right after

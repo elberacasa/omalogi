@@ -66,6 +66,12 @@ rule only grants access to listed models, so Omalogi names the mouse and gives t
 command to try it for one session. Please run `omalogi check` and `omalogi verify` on it
 and send the report, so it can be listed.
 
+**A mouse without onboard profiles**, such as the MX Master 4, keeps its settings on the
+computer, so there are no profiles for Omalogi to edit and the overlay does not open it.
+The helper still reads it and sets its DPI: `omalogi info` shows the model, firmware, DPI,
+sensor range and battery, and `omalogi dpi 1600` sets the sensor's DPI. This is tested on
+an MX Master 4 over Bluetooth (046d:b042). Every other command says why it does not apply.
+
 Mice without onboard profiles, such as the MX series, are not supported: for those,
 see [OpenLogi](https://github.com/AprilNEA/OpenLogi). To help verify a mouse, see
 [#15](https://github.com/elberacasa/omalogi/issues/15), which lists every model and who

@@ -13,15 +13,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use hidpp::feature::{adjustable_dpi::AdjustableDpiFeature, report_rate::ReportRateFeature};
+use hidpp::feature::report_rate::ReportRateFeature;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{
-    device::{
-        Backup, Session, SessionError, expand_dpi_list, interval_to_hz, read_directory,
-        report_rates_hz,
-    },
+    device::{Backup, Session, SessionError, interval_to_hz, read_directory, report_rates_hz},
     onboard::{
         Mode, OnboardError, OnboardProfilesFeature,
         edit::{MAX_NAME_LEN, ProfileEditor, Table, directory_with_enabled},
@@ -907,14 +904,7 @@ impl Session {
     }
 
     async fn dpi_values(&mut self) -> Result<Vec<u16>, EditError> {
-        let dpi = self
-            .feature::<AdjustableDpiFeature>("adjustable DPI (0x2201)")
-            .await?;
-        let list = dpi
-            .get_sensor_dpi_list(0)
-            .await
-            .map_err(SessionError::from)?;
-        Ok(expand_dpi_list(&list))
+        Ok(self.sensor_dpi_values().await?)
     }
 }
 

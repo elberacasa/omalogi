@@ -5,6 +5,21 @@ All notable changes are listed here. The project follows
 
 ## Unreleased
 
+### Added
+
+- `omalogi info` and `omalogi dpi` work with a mouse that has no onboard profiles, tested
+  on an MX Master 4 over Bluetooth (046d:b042). Such a mouse keeps its settings on the
+  computer. With no mouse with onboard profiles connected, Omalogi asks each other
+  Logitech HID++ device, with reads only, whether it is a mouse (`DeviceTypeAndName`,
+  0x0005) with an adjustable DPI (0x2201) and no onboard profiles (0x8100). `info` then
+  shows its model, firmware, DPI, sensor range and battery (`UnifiedBattery`, 0x1004), and
+  `--json info` marks it with `"onboard_profiles": false`; `dpi` reads and sets the
+  sensor's DPI. Every other command says the mouse has no onboard profiles. The overlay
+  and the daemon do not open it and behave as before.
+- Logitech devices over Bluetooth are found. They declare the long HID++ report alone, on
+  usage page 0xFF43, and short requests are sent in long reports. The udev rule gives the
+  user access to the MX Master 4 over Bluetooth.
+
 ### Fixed
 
 - `omalogi verify` left the mouse on the default DPI stage of the profile in use, not on

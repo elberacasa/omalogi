@@ -16,7 +16,7 @@ use omalogi::{
     check::Outcome,
     consent::Support,
     daemon,
-    device::{CLI_SOFTWARE_ID, OnboardState, Session},
+    device::{CLI_SOFTWARE_ID, OnboardState, Session, SessionError},
     editing::{BackupFile, DirectoryRepair, ProfileChanges, save_backup},
     error_chain,
     hidraw::{HidrawError, find_supported},
@@ -374,8 +374,26 @@ async fn run_device(json: bool, command: DeviceCommand) -> Result<(), Box<dyn Er
     // Held for the whole command, so no other Omalogi process's requests interleave with
     // this one's (see `open_session`).
     let _device = device_lock()?;
-    let mut session = Session::open(CLI_SOFTWARE_ID).await?;
+    let mut session = match Session::open(CLI_SOFTWARE_ID).await {
+        // No mouse with onboard profiles: one that keeps its settings on the computer
+        // still answers `info` and `dpi`, and gets a plain reason from everything else.
+        Err(SessionError::Hidraw(HidrawError::NotFound)) => {
+            match Session::open_host(CLI_SOFTWARE_ID).await {
+                Ok(session) => session,
+                Err(error @ SessionError::UnlistedNoAccess { .. }) => return Err(error.into()),
+                Err(_) => return Err(HidrawError::NotFound.into()),
+            }
+        }
+        other => other?,
+    };
+    if session.is_host() && !matches!(command, DeviceCommand::Info | DeviceCommand::Dpi { .. }) {
+        return Err(SessionError::NoOnboardProfiles(session.model().name).into());
+    }
     match command {
+        DeviceCommand::Info if session.is_host() => {
+            let info = session.host_info().await?;
+            output(json, &info, || text::host_info(&info))?;
+        }
         DeviceCommand::Info => {
             let info = session.info().await?;
             output(json, &info, || text::info(&info))?;
@@ -587,7 +605,7 @@ async fn run_device(json: bool, command: DeviceCommand) -> Result<(), Box<dyn Er
             let dpi = match value {
                 None => session.live_dpi().await?,
                 Some(value) => {
-                    if !session.info().await?.dpi_values.contains(&value) {
+                    if !session.sensor_dpi_values().await?.contains(&value) {
                         return Err(format!("the sensor does not support {value} DPI").into());
                     }
                     session.set_live_dpi(value).await?
